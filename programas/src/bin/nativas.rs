@@ -3160,6 +3160,10 @@ extern "system" fn inicio() -> ! {
         // SAFETY: it has no requirements.
         unsafe { ExitProcess(confined::child()) };
     }
+    if asks("recibe") {
+        // SAFETY: it has no requirements.
+        unsafe { ExitProcess(confined::given()) };
+    }
     if asks("publica") {
         notices::child();
     }

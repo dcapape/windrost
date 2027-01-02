@@ -10,7 +10,10 @@ use crate::{
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use comun::nt::{Arrival, CURRENT_PROCESS, Endpoint, SocketInformation, Status, network, object};
+use comun::nt::{
+    Arrival, CURRENT_PROCESS, ClientId, Endpoint, ObjectAttributes, SocketInformation, Status,
+    network, object,
+};
 use comun::user::Lock;
 use core::ptr;
 
@@ -333,23 +336,83 @@ const _: () = assert!(size_of::<ProtocolInformation>() == 628);
 /// Where the name is, which is the last thing.
 const NAME: usize = core::mem::offset_of!(ProtocolInformation, name);
 
-/// Makes a new handle for the same socket.
-fn copy(socket: u64, inherit: bool, options: u32) -> Result<u64> {
+/// Makes a new handle for the same socket, in this process or in another one.
+fn copy(socket: u64, target: u64, inherit: bool, options: u32) -> Result<u64> {
     let attributes = if inherit { object::INHERIT } else { 0 };
     let process = CURRENT_PROCESS;
     let mut copy = 0;
     // SAFETY: the pointer is valid during the call.
     check(unsafe {
-        native::NtDuplicateObject(process, socket, process, &mut copy, 0, attributes, options)
+        native::NtDuplicateObject(process, socket, target, &mut copy, 0, attributes, options)
     })?;
     Ok(copy)
+}
+
+/// The same in the process with that identifier.
+fn copy_to(socket: u64, process: u32) -> Result<u64> {
+    const DUPLICATE_HANDLES: u32 = 0x40;
+    let who = ClientId {
+        process: process as u64,
+        thread: 0,
+    };
+    // SAFETY: all zeros is a valid value, and the pointers are valid during the calls.
+    unsafe {
+        let attributes = ObjectAttributes {
+            length: size_of::<ObjectAttributes>() as u32,
+            ..core::mem::zeroed()
+        };
+        let mut target = 0;
+        check(native::NtOpenProcess(
+            &mut target,
+            DUPLICATE_HANDLES,
+            &attributes,
+            &who,
+        ))?;
+        let copied = copy(socket, target, false, SAME_ACCESS);
+        native::NtClose(target);
+        copied
+    }
+}
+
+/// What another process has to know about a socket that it is given. It goes where the information has
+/// the chain of protocols, which is not used.
+///
+/// shortcut: a copy, without what `setsockopt` has changed, so each process then has its own. Sharing
+/// it needs the kernel to keep the options.
+impl Options {
+    fn pack(&self, process: u32) -> [u32; 8] {
+        let flags = [
+            self.blocking,
+            self.receive_closed,
+            self.connecting,
+            self.listening,
+            self.bound,
+        ];
+        let bits = flags.iter().rev().fold(0, |all, &is| all << 1 | is as u32);
+        let (receive, send) = (self.receive_timeout, self.send_timeout);
+        [0, process, bits, receive, send, 0, 0, 0]
+    }
+
+    fn unpack(information: &ProtocolInformation) -> Self {
+        let [_, _, bits, receive_timeout, send_timeout, ..] = information.chain;
+        let is = |bit: u32| bits >> bit & 1 != 0;
+        Self {
+            blocking: is(0),
+            receive_closed: is(1),
+            connecting: is(2),
+            listening: is(3),
+            bound: is(4),
+            receive_timeout,
+            send_timeout,
+            ..Self::new(information.family, information.kind, information.protocol)
+        }
+    }
 }
 
 const SAME_ACCESS: u32 = 2;
 const CLOSE_SOURCE: u32 = 1;
 
-/// Prepares a duplicate of the socket, which is picked up with `WSASocketW`. Only for this same
-/// process: another one would not know its options.
+/// Prepares a duplicate of the socket, which that process picks up with `WSASocketW`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn WSADuplicateSocketW(
     socket: u64,
@@ -361,17 +424,20 @@ pub unsafe extern "system" fn WSADuplicateSocketW(
         if information.is_null() {
             return Err(error::FAULT);
         }
-        if process != native::process_id() {
-            return Err(error::NOT_SUPPORTED);
-        }
+        let options = *shared.lock();
         let Options {
             family,
             kind,
             protocol,
             ..
-        } = *shared.lock();
-        let copy = copy(socket, false, SAME_ACCESS)?;
-        DUPLICATES.lock().insert(copy, shared);
+        } = options;
+        let (copy, chain) = if process == native::process_id() {
+            let copy = copy(socket, CURRENT_PROCESS, false, SAME_ACCESS)?;
+            DUPLICATES.lock().insert(copy, shared);
+            (copy, [0; 8])
+        } else {
+            (copy_to(socket, process)?, options.pack(process))
+        };
         // SAFETY: the caller guarantees it. All zeros is a valid value.
         unsafe {
             information.write_unaligned(ProtocolInformation {
@@ -381,6 +447,7 @@ pub unsafe extern "system" fn WSADuplicateSocketW(
                 minimum_address: size_of_family(family),
                 kind,
                 protocol,
+                chain,
                 reserved: copy as u32,
                 ..core::mem::zeroed()
             });
@@ -412,10 +479,29 @@ pub unsafe extern "system" fn WSADuplicateSocketA(
 }
 
 /// Picks up a duplicate. Each one works only once.
-fn take_duplicate(prepared: u64, inherit: bool) -> Result<u64> {
-    let shared = DUPLICATES.lock().remove(&prepared);
-    let shared = shared.ok_or(error::INVALID)?;
-    let socket = copy(prepared, inherit, SAME_ACCESS | CLOSE_SOURCE)?;
+fn take_duplicate(information: &ProtocolInformation, inherit: bool) -> Result<u64> {
+    let prepared = information.reserved as u64;
+    let own = DUPLICATES.lock().remove(&prepared);
+    let shared = match own {
+        Some(shared) => shared,
+        None => {
+            let is_for_this = information.chain[1] == native::process_id();
+            if !is_for_this || SOCKETS.lock().contains_key(&prepared) {
+                return Err(error::INVALID);
+            }
+            let mut state = SocketInformation::default();
+            // Whoever gives it could have put any other handle there.
+            // SAFETY: the pointer is valid during the call.
+            check(unsafe { native::NtQuerySocket(prepared, &mut state) })?;
+            Arc::new(Lock::new(Options::unpack(information)))
+        }
+    };
+    let socket = copy(
+        prepared,
+        CURRENT_PROCESS,
+        inherit,
+        SAME_ACCESS | CLOSE_SOURCE,
+    )?;
     SOCKETS.lock().insert(socket, shared);
     Ok(socket)
 }
@@ -440,7 +526,7 @@ pub unsafe extern "system" fn WSASocketW(
     // SAFETY: the caller guarantees it.
     let information = unsafe { information.read_unaligned() };
     if information.reserved != 0 {
-        return or_invalid(take_duplicate(information.reserved as u64, inherit));
+        return or_invalid(take_duplicate(&information, inherit));
     }
     // It only describes a protocol, as those of `getsockopt` do. What the program leaves to it is taken
     // from there.

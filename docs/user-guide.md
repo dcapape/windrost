@@ -420,13 +420,13 @@ It opens Internet addresses and `.html` files, unless another program is registe
 them. In a terminal, `start https://example.com` and `start page.html` do the same. It is an early preview: do not use it for banking, passwords or anything private.
 
 It is [our build](https://github.com/dcapape/sanderling/tree/mi-os), identified by version numbers such
-as `0.1.0-preview.22-mios.1`. The changes are:
+as `0.1.0-preview.30-mios.1`. The changes are:
 
 - The first time, it opens maximized if the screen is small. Later it opens as you left it, like
   the original.
-- **Web pages run without the sandbox**, because windrost did not have app containers when it was built. A
-  malicious page that takes over the engine can reach everything you can. The settings of the browser
-  say so too.
+- **Web pages run in the sandbox** of the browser only if windrost has all that it needs. Version 0.2.0
+  does not: there, a malicious page that takes over the engine can reach everything you can. The settings
+  of the browser say whether it is on.
 - It does not count its users and does not update itself. Use `gestor update sanderling`.
 
 Heavy pages need a lot of memory: a YouTube video takes over 1 GB. If the memory runs out, the browser

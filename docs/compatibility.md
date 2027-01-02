@@ -58,9 +58,10 @@ behind them, and say so with the error that Windows gives in that case:
   (`RegSaveKeyW`, `RegRestoreKeyW`, `RegLoadKeyW`). A file that Windows left half written, whose last
   changes are in its `.LOG1` and `.LOG2`, is rejected.
 - `InitiateShutdownW` fails with a missing-privilege error.
-- `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token. It fails
-  when asked to disable or restrict identifiers: windrost cannot enforce that, and claiming otherwise
-  would be misleading.
+- `CreateRestrictedToken` only accepts `LUA_TOKEN`, which gives a medium integrity token, and
+  `DISABLE_MAX_PRIVILEGE`, which takes the privileges away. It fails when asked to disable or restrict
+  identifiers: windrost cannot enforce that, and claiming otherwise would be misleading. For the same
+  reason, `SetTokenInformation` only accepts default permissions that let the user do everything.
 
 **`ntdll`**
 - It exports all the functions in Wine's list that exist in 64-bit Windows, so that programs can start, but
@@ -295,6 +296,8 @@ behind them, and say so with the error that Windows gives in that case:
   itself. One socket can serve both (`IPV6_V6ONLY`).
 - Overlapped operations can report through an event, a completion port or a function. `AcceptEx`,
   `ConnectEx`, `TransmitFile` and the other extensions are available, except registered I/O (RIO).
+- `WSADuplicateSocketW` gives a socket to another program, also to a confined one that could not open it. From
+  then on, what each one changes with `setsockopt` or `ioctlsocket` does not reach the other.
 - Raw sockets are supported and see whole packets.
 - Programs based on `tokio` work, and those based on `libuv`, such as Node and Bun.
 
