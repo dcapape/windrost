@@ -17,6 +17,11 @@ type Handle = u64;
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CloseHandle(handle: Handle) -> i32;
+}
+
+// The libraries that programs are linked with do not know it.
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
     /// Ours: asks `lsass.exe`. Gives a Win32 error.
     fn MiosNetworkSignIn(
         name: *const u16,

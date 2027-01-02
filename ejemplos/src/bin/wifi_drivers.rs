@@ -60,9 +60,7 @@ fn installed(names: &[String]) -> Vec<&String> {
 fn state(manager: &Manager, name: &str) -> Result<u32, u32> {
     let service = manager.service(name, EVERYTHING);
     let status = service.and_then(|service| service.status());
-    status
-        .map(|status| status.state)
-        .map_err(|error| error.code)
+    status.map(|status| status.state)
 }
 
 /// Each one starts and ends as a service, without any device.

@@ -252,7 +252,7 @@ pub unsafe extern "system" fn LsaQueryInformationPolicy(
     const DNS_DOMAIN: u32 = 12;
     const DNS_DOMAIN_ANY: u32 = 13;
     const LOCAL_ACCOUNT_DOMAIN: u32 = 14;
-    let query = || -> Result {
+    let query = move || -> Result {
         let needed = if class == AUDIT_EVENTS { 2 } else { VIEW };
         unsafe { check(policy, needed)? };
         let block = match class {
@@ -488,7 +488,7 @@ pub unsafe extern "system" fn LsaRetrievePrivateData(
 ) -> Status {
     const GET_PRIVATE: u32 = 4;
     // SAFETY: the caller guarantees it.
-    let find = || unsafe {
+    let find = move || unsafe {
         check(policy, GET_PRIVATE)?;
         let answer = request(operation::SECRET, Parts::default().text(&text_of(name)?))?;
         let data = Reader(&answer).take().map_err(status)?;

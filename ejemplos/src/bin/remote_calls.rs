@@ -78,6 +78,9 @@ struct Description {
 
 const _: () = assert!(size_of::<Description>() == 0x98);
 
+// SAFETY: nobody changes it, nor what it points at.
+unsafe impl Sync for Description {}
+
 /// `MIDL_SERVER_INFO`
 #[repr(C)]
 struct ServerInfo {
