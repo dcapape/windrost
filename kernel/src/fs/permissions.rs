@@ -93,6 +93,47 @@ struct Whole {
     is_audit_protected: bool,
 }
 
+impl Whole {
+    /// Everything that its own rules and its level let a program of that level do.
+    fn granted(&self, level: u32, confined: Option<access::Confined>) -> u32 {
+        const NOT_UP: u32 = 1;
+        const NOT_READ: u32 = 2;
+        const NOT_RUN: u32 = 4;
+        let mut granted = match &self.rules {
+            // A list that lets everybody in was not made for them.
+            None if confined.is_some() => 0,
+            None => access::ALL,
+            Some(rules) => {
+                let map = access::map_generic;
+                let own = access::granted(Rules(rules), &self.owner, level, map);
+                confined.map_or(own, |confined| own & confined.granted(Rules(rules), map))
+            }
+        };
+        if level >= integrity::HIGH {
+            // An administrator can always make something theirs, and then decide who uses it.
+            granted |= file::WRITE_OWNER;
+        }
+        let label = Rules(&self.label).next();
+        let label = label.filter(|label| label.flags & access::ONLY_INHERITED == 0);
+        let (needed, policy) = label.map_or((integrity::MEDIUM, NOT_UP), |label| {
+            let level = access::level_of(label.who);
+            (level.unwrap_or(integrity::MEDIUM), label.rights)
+        });
+        if level < needed {
+            for (rule, rights) in [
+                (NOT_UP, access::CHANGES),
+                (NOT_READ, file::READ_DATA | file::READ_CONTROL),
+                (NOT_RUN, file::EXECUTE),
+            ] {
+                if policy & rule != 0 {
+                    granted &= !rights;
+                }
+            }
+        }
+        granted
+    }
+}
+
 pub struct Permissions {
     /// By path, in lowercase and without the drive. That of the root is empty.
     table: BTreeMap<String, Own>,
@@ -794,54 +835,22 @@ impl Permissions {
         level: u32,
         confined: Option<access::Confined>,
     ) -> u32 {
-        const NOT_UP: u32 = 1;
-        const NOT_READ: u32 = 2;
-        const NOT_RUN: u32 = 4;
         // The system would get around it anyway, and that way nobody can lock it out.
         if level >= integrity::SYSTEM && confined.is_none() {
             return access::ALL;
         }
         let (whole, above) = self.whole(&key(path), is_folder);
-        let of = |whole: &Whole| match &whole.rules {
-            // A list that lets everybody in was not made for them.
-            None if confined.is_some() => 0,
-            None => access::ALL,
-            Some(rules) => {
-                let map = access::map_generic;
-                let own = access::granted(Rules(rules), &whole.owner, level, map);
-                confined.map_or(own, |confined| own & confined.granted(Rules(rules), map))
-            }
-        };
-        let mut granted = of(&whole);
-        if level >= integrity::HIGH {
-            // An administrator can always make something theirs, and then decide who uses it.
-            granted |= file::WRITE_OWNER;
-        }
-        let by_folder = above.as_ref().map_or(0, of);
+        let mut granted = whole.granted(level, confined);
+        // The folder lets it whatever the file says, even if it denies it. It is its own level that
+        // counts there, and not that of the file.
+        let by_folder = above.map_or(0, |above| above.granted(level, confined));
         if by_folder & file::READ_DATA != 0 {
             granted |= file::READ_ATTRIBUTES;
         }
         if by_folder & file::DELETE_CHILD != 0 {
             granted |= file::DELETE;
         }
-        let label = Rules(&whole.label).next();
-        let label = label.filter(|label| label.flags & access::ONLY_INHERITED == 0);
-        let (needed, policy) = label.map_or((integrity::MEDIUM, NOT_UP), |label| {
-            let level = access::level_of(label.who);
-            (level.unwrap_or(integrity::MEDIUM), label.rights)
-        });
-        if level < needed {
-            for (rule, rights) in [
-                (NOT_UP, access::CHANGES),
-                (NOT_READ, file::READ_DATA | file::READ_CONTROL),
-                (NOT_RUN, file::EXECUTE),
-            ] {
-                if policy & rule != 0 {
-                    granted &= !rights;
-                }
-            }
-        }
-        granted | file::SYNCHRONIZE
+        granted
     }
 
     /// Whether there is any file with something to note.
